@@ -1,0 +1,816 @@
+---
+title: "Untitled"
+author: "Hannah Shulman"
+date: "2025-03-05"
+output: html_document
+---
+# 0. Setup and wrangle data
+```{r setup, include=FALSE}
+library(ggplot2)
+library(gridExtra)
+library(emmeans)
+library(nlme)
+library(reshape2)
+library(lmerTest)
+library(lme4)
+library(ggpubr)
+library(vegan)
+
+#  set wd
+# setwd("~/Desktop/RMBL/RMBL_snowmelt")
+# 
+# ##  load data
+# load("~/Desktop/RMBL/RMBL_snowmelt/Data/snowmelt_01_april2025.RData")
+# data.monthly$asep_per_day <- data.monthly$ahl / data.monthly$DOG 
+# data.monthly$log_roots_per_day <- log(data.monthly$root_biomass) / data.monthly$DOG
+# std <- function(x) sd(x)/sqrt(length(x))
+# 
+# # fix 1 error
+# ssu.t.ig.taxtab["76f9b18d4fc4db68d5c01947cea0458d",] <- c("Fungi", "Mucoromycota", "Glomeromycetes", "Unassigned", "Unassigned", "Unassigned", "Unassigned")
+
+load("03_amf.RData")
+```
+
+## merge ingrowth cores data for fetab
+```{r wrangle}
+# transpose so samples are rows
+ft <-as.data.frame(t(ssu.t.ig.m.fetab)) 
+#  subset down to just ingrowth cores
+data.monthly.2 <- data.monthly[data.monthly$Core_type=="ingrowth",]
+ft.2 <- ft[row.names(ft)%in%data.monthly.2$SampleID.m,]
+#  order
+data.monthly.2 <- data.monthly.2[match(rownames(ft.2), data.monthly.2$SampleID.m), ]
+data.monthly.2$WOY.f <-factor(data.monthly.2$WOY)
+```
+
+# 1. run dbRDAs
+## dbRDA model on entire community 
+```{r m5_all}
+#  model 5: 
+dbRDA_model <- dbrda(ft.2 ~ Condition(Block) + SI + Treatment, 
+                     na.action="na.omit", data=data.monthly.2, distance = "bray")
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+RsquareAdj(dbRDA_model)
+
+#  model 5 post-hoc tests: 
+this.dm<-data.monthly.2[data.monthly.2$SI=="Fall 2022 to Snowmelt",]
+this.ft<-ft.2[row.names(ft.2)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block) + Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="Snowmelt to 06/15/23",]
+this.ft<-ft.2[row.names(ft.2)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block) + Treatment , 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="06/15/23 to 07/13/23",]
+this.ft<-ft.2[row.names(ft.2)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block)+Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="07/13/23 to 08/16/23",]
+this.ft<-ft.2[row.names(ft.2)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block)+Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="08/16/23 to 09/10/23",]
+this.ft<-ft.2[row.names(ft.2)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block) + Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+```
+
+```{r dbRDA_all, echo=FALSE}
+
+# look at covariance - might want to remove NDVI since it is covarying with everything? 
+model<-nlme::lme(asep_per_day ~ soil_moisture + ndvi + log_roots_per_day + resin_NH4_perday + resin_NO3_perday + soil_NH4 + soil_NO3 + pH + P_per_day + K_per_day, 
+          random = ~1 | Block/WOY, 
+          data = data.monthly.2, na.action = na.exclude,
+          control = lmeControl(msMaxIter = 5000, msMaxEval = 5000)) 
+#vif(model)
+
+#  model for p functions
+dbRDA_model <- dbrda(ft.2 ~ 
+                     soil_moisture + pH +
+                     asep_per_day + log_roots_per_day + 
+                     soil_NH4 + soil_NO3 +
+                     #resin_NH4_perday + resin_NO3_perday +
+                     #P_per_day + K_per_day +
+                     Condition(Block), 
+                     na.action="na.omit",
+                     data=data.monthly.2, distance = "bray")
+#anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+#anova(dbRDA_model, by = "margin", permutations = 999) # Significance of each term
+
+#  null model
+null_model <- capscale(ft.2 ~ 1 + Condition(Block), data = data.monthly.2, na.action="na.omit", distance= "bray")
+#  model selection
+best_model <- ordiR2step(null_model, scope = formula(dbRDA_model), direction = "both", permutations = 999)
+summary(best_model)
+
+#  reduced model with resin nutrients added back 
+dbRDA_model <- dbrda(ft.2 ~ 
+                     Condition(Block) + 
+                     soil_moisture + 
+                     P_per_day + 
+                     soil_NH4 + resin_NH4_perday +
+                     log_roots_per_day + 
+                     soil_NO3, 
+                     na.action="na.omit",
+                     data=data.monthly.2, distance = "bray")
+anova(dbRDA_model, by = "terms", permutations = 999) # Significance of each term
+RsquareAdj(dbRDA_model)
+
+```
+
+##  2. run separately for guilds
+```{r m5_rhizo}
+rhizo <- c("Glomeraceae", "Claroideoglomeraceae", "Paraglomeraceae")
+#ans <- c("Archaeosporaceae", "Ambisporaceae", "Pacisporaceae" , "Acaulosporaceae") - only have 28 ASVs, not enough to ordinate
+
+# wrangle input data
+these_taxa<-row.names(ssu.t.taxtab[ssu.t.taxtab$Family%in%rhizo,])
+ft.2.g<- ft.2[,colnames(ft.2)%in%these_taxa] 
+ft.2.g <- ft.2.g[rowSums(ft.2.g) != 0, ] #  remove empty taxa
+ft.2.g <- ft.2.g[,colSums(ft.2.g) != 0] #  remove empty taxa
+ft.2.g <- ft.2.g /  rowSums(ft.2.g) #  TSS scale
+bray_matrix <- vegdist(ft.2.g, method = "bray") #  make dm 
+
+#  model 5: 
+dbRDA_model <- dbrda(ft.2.g ~ Condition(Block/WOY) + SI + Treatment, 
+                     na.action="na.omit", data=data.monthly.2, distance = "bray")
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+RsquareAdj(dbRDA_model)
+
+
+#  model 5 post-hoc tests: 
+this.dm<-data.monthly.2[data.monthly.2$SI=="Fall 2022 to Snowmelt",]
+this.ft<-ft.2.g[row.names(ft.2.g)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block) + Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="Snowmelt to 06/15/23",]
+this.ft<-ft.2.g[row.names(ft.2.g)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block) + Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="06/15/23 to 07/13/23",]
+this.ft<-ft.2.g[row.names(ft.2.g)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block) + Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="07/13/23 to 08/16/23",]
+this.ft<-ft.2.g[row.names(ft.2.g)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block) + Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="08/16/23 to 09/10/23",]
+this.ft<-ft.2.g[row.names(ft.2.g)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block) + Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+```
+
+```{r m6_rhizo}
+rhizo <- c("Glomeraceae", "Claroideoglomeraceae", "Paraglomeraceae")
+#ans <- c("Archaeosporaceae", "Ambisporaceae", "Pacisporaceae" , "Acaulosporaceae") - only have 28 ASVs, not enough to ordinate
+
+# wrangle input data
+these_taxa<-row.names(ssu.t.taxtab[ssu.t.taxtab$Family%in%rhizo,])
+ft.2.g<- ft.2[,colnames(ft.2)%in%these_taxa] 
+ft.2.g <- ft.2.g[rowSums(ft.2.g) != 0, ] #  remove empty taxa
+ft.2.g <- ft.2.g[,colSums(ft.2.g) != 0] #  remove empty taxa
+ft.2.g <- ft.2.g /  rowSums(ft.2.g) #  TSS scale
+bray_matrix <- vegdist(ft.2.g, method = "bray") #  make dm 
+
+# #  model for p functions
+# dbRDA_model <- dbrda(ft.2.g ~ 
+#                      soil_moisture + pH +
+#                      asep_per_day + log_roots_per_day + 
+#                      soil_NH4 + soil_NO3 +
+#                      #resin_NH4_perday + resin_NO3_perday +
+#                      #P_per_day + K_per_day +
+#                      Condition(Block), 
+#                      na.action="na.omit",
+#                      data=data.monthly.2, distance = "bray")
+# #anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+# #anova(dbRDA_model, by = "margin", permutations = 999) # Significance of each term
+# 
+# #  null model
+# null_model <- capscale(ft.2.g ~ 1 + Condition(Block), data = data.monthly.2, na.action="na.omit", distance= "bray")
+# #  model selection
+# best_model <- ordiR2step(null_model, scope = formula(dbRDA_model), direction = "both", permutations = 999)
+# summary(best_model)
+
+#  reduced model with resin nutrients added back 
+dbRDA_model <- dbrda(ft.2 ~ 
+                     Condition(Block)+
+                     resin_NH4_perday + soil_NH4 +  P_per_day + 
+                     log_roots_per_day,
+                     na.action="na.omit",
+                     data=data.monthly.2, distance = "bray")
+anova(dbRDA_model, by = "terms", permutations = 999) # Significance of each term
+RsquareAdj(dbRDA_model)
+
+
+#   eigenvalues for axis labels
+eigenvalues <- eigenvals(dbRDA_model)
+total_variance <- sum(eigenvalues)
+(eigenvalues / total_variance) * 100
+
+#  plot
+plot.raw <- ordiplot(dbRDA_model)
+sites<-as.data.frame(plot.raw[["sites"]])
+data.monthly.2$rhizo.db1<-NA
+data.monthly.2$rhizo.db2<-NA
+for(i in 1:nrow(data.monthly.2)){
+  if(data.monthly.2[i,]$SampleID.m%in%row.names(sites)){
+  data.monthly.2[i,]$rhizo.db1 <- sites[row.names(sites)==data.monthly.2[i,]$SampleID.m,1]
+  data.monthly.2[i,]$rhizo.db2 <- sites[row.names(sites)==data.monthly.2[i,]$SampleID.m,2]
+  }
+} 
+
+plot.arrows <- as.data.frame(plot.raw[["biplot"]])
+plot.arrows <- plot.arrows * 1.5
+#plot.arrows$var <- row.names(plot.arrows)
+plot.arrows[4,1:2] <- plot.arrows[4,1:2]*(-1.5) #  flip the direction of the root arrow because its log data
+plot.arrows$var <- c("Available NH4+", "Total NH4+","Available P","Root Growth")
+
+#  first just plot time
+#dss_palette <- colorRampPalette(c("#e877e0", "#eb647a", "#f58b64", "#e6b928", "#ee9c00"))
+si_palette <-c("#E283F9", "#FE46DA", "#eb647a", "#E08B2E", "#e6b928")
+si_labels <- c("Under snow", "Post-Snowmelt", "Late Spring", "Dry down", "Monsoon")
+a<-ggplot() +
+  ggtitle("Rhizophilic AMF - Composition") + labs(tag="A") + 
+  xlab("dbRDA1 13.29%") + ylab("dbRDA2 5.30%") + 
+  geom_hline(yintercept = 0, size = .2) + geom_vline(xintercept = 0, size = .2) +
+  theme_bw() + theme(text=element_text(size=15)) +  
+  scale_color_manual(values = si_palette, labels=si_labels) +
+  #xlim(-2.5,3.5) +ylim(-2.5,3.5) + 
+  xlim(-2,3) +ylim(-3,3.5) + 
+  # ellipses for each time period
+  stat_ellipse(data = data.monthly.2, 
+               aes(x = rhizo.db1, y = rhizo.db2, group = SI), 
+               level = 0.95, linetype = "dashed") +
+  # arrows and labels
+  geom_segment(data = plot.arrows, 
+               aes(x = 0, y = 0, xend = dbRDA1, yend = dbRDA2), 
+               arrow = arrow(length = unit(0.5, "cm"))) +
+  geom_label(data = plot.arrows, 
+             aes(x = dbRDA1, y = dbRDA2, label = var), 
+             hjust = "center", vjust = "outward", size = 3.5) +
+  # plot points
+  geom_point(data = data.monthly.2, alpha=0.85, size=4,
+             aes(x = rhizo.db1, y = rhizo.db2, shape = Treatment, color = SI)) + 
+  # treatment effect labels for ellipses
+  annotate("text", x = -0.5, y = 2.6, label = "Under Snow\n Treatment p=0.33", size = 3.5, color="#E283F9") + 
+  annotate("text", x = -1.1, y = -2.8, label = "Post Snowmelt\n Treatment p=0.02*", size = 3.5, color="#FE46DA") + 
+  annotate("text", x = 1, y = 2, label = "Dry-down\n Treatment p=0.13", size = 3.5, color="#E08B2E") + 
+  annotate("text", x = 2.2, y = -0.5, label = "Late Spring\n Treatment p=0.61", size = 3.5, color="#eb647a") + 
+  # legend
+  guides(color = "none", shape = guide_legend(title = "Treatment")) +
+  theme(
+    legend.position = c(.95, .95), 
+    legend.justification = c("right", "top"), 
+    legend.box.just = "right", 
+    text = element_text(size = 12),
+    legend.text = element_text(size = 9))
+  
+
+# #  now plot treatment and edaphic drivers
+# b<-ggplot() +
+#   geom_point(data = data.monthly.2, 
+#              aes(x = rhizo.db1, y = rhizo.db2, shape = Treatment, color = Treatment),
+#              size = 4) +
+#   stat_ellipse(data = data.monthly.2, 
+#                aes(x = rhizo.db1, y = rhizo.db2, group = Treatment), 
+#                level = 0.95, linetype = "dashed") +
+#   ggtitle("Rhizophilic AMF - Early Snowmelt Effect") + labs(tag="B") + 
+#   geom_hline(yintercept = 0, size = .2) + geom_vline(xintercept = 0, size = .2) +
+#   geom_segment(data = plot.arrows, 
+#                aes(x = 0, y = 0, xend = dbRDA1, yend = dbRDA2), 
+#                arrow = arrow(length = unit(0.5, "cm"))) +
+#   geom_label(data = plot.arrows, 
+#              aes(x = dbRDA1, y = dbRDA2, label = var), 
+#              hjust = "outward", vjust = "outward", size = 4) +
+#   scale_color_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+#   xlab("dbRDA1 13.29%") + ylab("dbRDA2 5.30%") +
+#   theme_bw() +
+# xlim(-2.5,3.5) +ylim(-2.5,3.5) +
+#   theme(legend.position = c(.95, .95), 
+#          legend.justification = c("right", "top"), 
+#          legend.box.just = "right", 
+#          #legend.margin = margin(2,2,2,2),
+#          text = element_text(size = 12),
+#         legend.text=element_text(size=9)) 
+```
+
+```{r m5_edapho}
+edapho <- c("Gigasporaceae", "Diversisporaceae")
+ans <- c("Archaeosporaceae", "Ambisporaceae", "Pacisporaceae" , "Acaulosporaceae")
+#only have 28 ASVs, not enough to ordinate
+
+# wrangle input data
+#these_taxa<-row.names(ssu.t.taxtab[ssu.t.taxtab$Family%in%edapho,])
+these_taxa<-row.names(ssu.t.taxtab[ssu.t.taxtab$Order=="Diversisporales" & !(ssu.t.taxtab$Family%in%ans),])
+ft.2.g<- ft.2[,colnames(ft.2)%in%these_taxa] 
+ft.2.g <- ft.2.g[rowSums(ft.2.g) != 0, ] #  remove empty taxa
+ft.2.g <- ft.2.g[,colSums(ft.2.g) != 0] #  remove empty taxa
+ft.2.g <- ft.2.g /  rowSums(ft.2.g) #  TSS scale
+bray_matrix <- vegdist(ft.2.g, method = "bray") #  make dm 
+
+#  model 5: 
+dbRDA_model <- dbrda(ft.2.g ~ Condition(Block) + SI + Treatment , 
+                     na.action="na.omit", data=data.monthly.2, distance = "bray")
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+RsquareAdj(dbRDA_model)
+
+
+#  model 5 post-hoc tests: 
+this.dm<-data.monthly.2[data.monthly.2$SI=="Fall 2022 to Snowmelt",]
+this.ft<-ft.2.g[row.names(ft.2.g)%in%this.dm$SampleID.m,]
+data.monthly.3<-data.monthly.2[data.monthly.2$SampleID.m%in%row.names(this.ft),]
+dbRDA_model <- dbrda(this.ft ~  Treatment, 
+                     na.action="na.omit", distance = "bray", data=data.monthly.3)
+anova(dbRDA_model, by = "term", permutations = 9999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="Snowmelt to 06/15/23",]
+this.ft<-ft.2.g[row.names(ft.2.g)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Treatment + Condition(Block), 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="06/15/23 to 07/13/23",]
+this.ft<-ft.2.g[row.names(ft.2.g)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~  Condition(Block)+Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 9999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="07/13/23 to 08/16/23",]
+this.ft<-ft.2.g[row.names(ft.2.g)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block) + Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+
+this.dm<-data.monthly.2[data.monthly.2$SI=="08/16/23 to 09/10/23",]
+this.ft<-ft.2.g[row.names(ft.2.g)%in%this.dm$SampleID.m,]
+dbRDA_model <- dbrda(this.ft ~ Condition(Block)+Treatment, 
+                     na.action="na.omit", distance = "bray", data=this.dm)
+anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+```
+
+```{r m6_edapho}
+edapho <- c("Gigasporaceae", "Diversisporaceae")
+ans <- c("Archaeosporaceae", "Ambisporaceae", "Pacisporaceae" , "Acaulosporaceae")
+
+# wrangle input data
+#these_taxa<-row.names(ssu.t.taxtab[ssu.t.taxtab$Family%in%edapho,])
+these_taxa<-row.names(ssu.t.taxtab[ssu.t.taxtab$Order=="Diversisporales" & !(ssu.t.taxtab$Family%in%ans),])
+
+ft.2.g<- ft.2[,colnames(ft.2)%in%these_taxa] 
+ft.2.g <- ft.2.g[rowSums(ft.2.g) != 0, ] #  remove empty taxa
+ft.2.g <- ft.2.g[,colSums(ft.2.g) != 0] #  remove empty taxa
+ft.2.g <- ft.2.g /  rowSums(ft.2.g) #  TSS scale
+bray_matrix <- vegdist(ft.2.g, method = "bray") #  make dm
+
+# #  model for p functions
+# dbRDA_model <- dbrda(ft.2.g ~
+#                      soil_moisture + pH  +
+#                      soil_NH4 + soil_NO3 +
+#                      asep_per_day + log_roots_per_day +
+#                      #resin_NH4_perday + resin_NO3_perday +
+#                      #P_per_day + K_per_day +
+#                      Condition(Block),
+#                      na.action="na.omit",
+#                      data=data.monthly.2, distance = "bray")
+# #anova(dbRDA_model, by = "term", permutations = 999) # Significance of each term
+# #anova(dbRDA_model, by = "margin", permutations = 999) # Significance of each term
+# 
+# #  null model
+# null_model <- capscale(ft.2.g ~ 1 + Condition(Block), data = data.monthly.2, na.action="na.omit", distance= "bray")
+# #  model selection
+# best_model <- ordiR2step(null_model, scope = formula(dbRDA_model), direction = "both",permutations = 999)
+# summary(best_model)
+
+#  reduced model for table
+dbRDA_model <- dbrda(bray_matrix ~
+                     Condition(Block) + 
+                     ndvi + soil_NO3 + resin_NH4_perday + soil_moisture,
+                     na.action="na.omit",
+                     data=data.monthly.2, distance = "bray")
+anova(dbRDA_model, by = "terms", permutations = 999) 
+RsquareAdj(dbRDA_model)
+
+
+#   eigenvalues for axis labels
+eigenvalues <- eigenvals(dbRDA_model)
+total_variance <- sum(eigenvalues)
+(eigenvalues / total_variance) * 100
+
+#  plot
+plot.raw <- ordiplot(dbRDA_model)
+sites<-as.data.frame(plot.raw[["sites"]])
+data.monthly.2$edapho.db1<-NA
+data.monthly.2$edapho.db2<-NA
+for(i in 1:nrow(data.monthly.2)){
+  if(data.monthly.2[i,]$SampleID.m%in%row.names(sites)){
+  data.monthly.2[i,]$edapho.db1 <- sites[row.names(sites)==data.monthly.2[i,]$SampleID.m,1]
+  data.monthly.2[i,]$edapho.db2 <- sites[row.names(sites)==data.monthly.2[i,]$SampleID.m,2]
+  }
+} 
+plot.arrows <- as.data.frame(plot.raw[["biplot"]])
+plot.arrows <- plot.arrows * 1.5
+#plot.arrows$var <- c("Greenness", "total NO3-", "total NH4+","Available NH4+", "soil moisture")
+plot.arrows$var <- c("Greenness", "total NO3-", "Available NH4+", "soil moisture")
+
+#plot.arrows$var <- row.names(plot.arrows)
+
+#  plot time
+c<-ggplot() +
+  ggtitle("Edaphophilic AMF - Composition") + labs(tag="C") + 
+  xlab("dbRDA1 14.02%") + ylab("dbRDA2 4.18%") + 
+  geom_hline(yintercept = 0, size = .2) + geom_vline(xintercept = 0, size = .2) +
+  theme_bw() + theme(text=element_text(size=15)) + 
+  scale_color_manual(values = si_palette, labels=si_labels) +
+  xlim(-2,3) +ylim(-3.1,3.5) + 
+  # ellipses for each time period
+  stat_ellipse(data = data.monthly.2, 
+               aes(x = edapho.db1, y = edapho.db2, group = SI), 
+               level = 0.95, linetype = "dashed") +
+  # arrows and labels
+  geom_segment(data = plot.arrows, 
+               aes(x = 0, y = 0, xend = dbRDA1, yend = dbRDA2), 
+               arrow = arrow(length = unit(0.5, "cm"))) +
+  geom_label(data = plot.arrows, 
+             aes(x = dbRDA1, y = dbRDA2, label = var), 
+             hjust = "outward", vjust = "outward", size =3.5,) +
+  # plot points
+  geom_point(data = data.monthly.2, alpha=0.85, size=4,
+             aes(x = edapho.db1, y = edapho.db2, shape = Treatment, color = SI)) + 
+  # treatment effect labels for ellipses
+  annotate("text", x = -1.5, y = -2.8, label = "Under Snow\n Treatment p=0.02*", size =3.5, color="#E283F9") + 
+  annotate("text", x = -1.5, y = 3, label = "Post Snowmelt\n Treatment p=0.04*", size =3.5, color="#FE46DA") + 
+  annotate("text", x = 0.5, y = -2.9, label = "Dry-down\n Treatment p=0.29", size =3.5, color="#E08B2E") + 
+  annotate("text", x = 2.45, y = -0.9, label = "Late Spring\n Treatment p=0.51", size = 3.5, color="#eb647a") + 
+  # legend
+  guides(color = "none", shape = guide_legend(title = "Treatment")) +
+  theme(
+    legend.position = c(.95, .95), 
+    legend.justification = c("right", "top"), 
+    legend.box.just = "right", 
+    text = element_text(size = 12),
+    legend.text = element_text(size = 9))
+  
+
+# #  now plot treatment and edaphic drivers
+# e<-ggplot() +
+#   geom_point(data = data.monthly.2, 
+#              aes(x = edapho.db1, y = edapho.db2, shape = Treatment, color = Treatment),
+#              size = 4) +
+#   stat_ellipse(data = data.monthly.2, 
+#                aes(x = edapho.db1, y = edapho.db2, group = Treatment), 
+#                level = 0.95, linetype = "dashed") +
+#   ggtitle("Edaphophilic AMF - Early Snowmelt Effect") +
+#   geom_hline(yintercept = 0, size = .2) + geom_vline(xintercept = 0, size = .2) +
+#   geom_segment(data = plot.arrows, 
+#                aes(x = 0, y = 0, xend = dbRDA1, yend = dbRDA2), 
+#                arrow = arrow(length = unit(0.5, "cm"))) +
+#   geom_label(data = plot.arrows, 
+#              aes(x = dbRDA1, y = dbRDA2, label = var), 
+#              hjust = "outward", vjust = "outward", size = 3.5) +
+#   scale_color_manual(values=c("#2E70DB","#DCA338")) +
+#    xlab("dbRDA1 14.02%") + ylab("dbRDA2 4.18%") + labs(tag="E") + 
+#   theme_bw() + xlim(-2.5,3.5) +ylim(-2.5,3.5) +
+#      theme(legend.position = c(.95, .95), 
+#          legend.justification = c("right", "top"), 
+#          legend.box.just = "right", 
+#          #legend.margin = margin(2,2,2,2),
+#          text = element_text(size = 12),
+#          legend.text=element_text(size=9)) 
+
+
+#  plot all metadata in one
+#si_palette <-c("#E283F9", "#FE46DA", "#eb647a", "#E08B2E")
+#si_labels <- c("Under snow", "Post-Snowmelt", "Late Spring", "Dry down")
+```
+
+# 3. alpha diversity for guilds
+```{r calculate_alpha, echo=FALSE}
+# Load vegan
+library(vegan)
+ans <- c("Archaeosporaceae", "Ambisporaceae", "Pacisporaceae" , "Acaulosporaceae")
+
+
+##  All AMF
+# Calculate Hill numbers
+data.monthly.2$amf_q0 <- rowSums(ft.2 > 0) # N0 = Richness = number of species with nonzero counts
+data.monthly.2$amf_q1 <- exp(diversity(ft.2, index = "shannon")) #    N1 = exp(Shannon index)
+data.monthly.2$amf_q2 <- 1 / diversity(ft.2, index = "simpson") #    N2 = 1 / Simpson index
+
+
+## Rhizos
+# wrangle input data
+rhizo <- c("Glomeraceae", "Claroideoglomeraceae", "Paraglomeraceae")
+these_taxa<-row.names(ssu.t.taxtab[ssu.t.taxtab$Family%in%rhizo,])
+ft.2.g<- ft.2[,colnames(ft.2)%in%these_taxa] 
+ft.2.g <- ft.2.g[,colSums(ft.2.g) != 0] #  remove empty taxa
+ft.2.g <- ft.2.g /  rowSums(ft.2.g) #  TSS scale
+
+# Calculate Hill numbers
+data.monthly.2$rhizo_q0 <- rowSums(ft.2.g > 0) # N0 = Richness = number of species with nonzero counts
+data.monthly.2$rhizo_q1 <- exp(diversity(ft.2.g, index = "shannon")) #    N1 = exp(Shannon index)
+data.monthly.2$rhizo_q2 <- 1 / diversity(ft.2.g, index = "simpson") #    N2 = 1 / Simpson index
+
+## edaphos
+# wrangle input data
+edapho <- c("Gigasporaceae", "Diversisporaceae")
+these_taxa<-row.names(ssu.t.taxtab[ssu.t.taxtab$Order=="Diversisporales" & !(ssu.t.taxtab$Family%in%ans),])
+ft.2.g<- ft.2[,colnames(ft.2)%in%these_taxa] 
+ft.2.g <- ft.2.g[,colSums(ft.2.g) != 0] #  remove empty taxa
+ft.2.g <- ft.2.g /  rowSums(ft.2.g) #  TSS scale
+
+# Calculate Hill numbers
+data.monthly.2$edapho_q0 <- rowSums(ft.2.g > 0) # N0 = Richness = number of species with nonzero counts
+data.monthly.2$edapho_q1 <- exp(diversity(ft.2.g, index = "shannon")) #    N1 = exp(Shannon index)
+data.monthly.2$edapho_q2 <- 1 / diversity(ft.2.g, index = "simpson") #    N2 = 1 / Simpson index
+
+## UGs
+these_taxa<-row.names(ssu.t.taxtab[ssu.t.taxtab$Family=="Unassigned" & ssu.t.taxtab$Order!="Diversisporales"& ssu.t.taxtab$Class!="Archaeosporomycetes",])
+ft.2.g<- ft.2[,colnames(ft.2)%in%these_taxa] 
+ft.2.g <- ft.2.g[,colSums(ft.2.g) != 0] #  remove empty taxa
+ft.2.g <- ft.2.g /  rowSums(ft.2.g) #  TSS scale
+
+# Calculate Hill numbers
+data.monthly.2$ug_q0 <- rowSums(ft.2.g > 0) # N0 = Richness = number of species with nonzero counts
+data.monthly.2$ug_q1 <- exp(diversity(ft.2.g, index = "shannon")) #    N1 = exp(Shannon index)
+data.monthly.2$ug_q2 <- 1 / diversity(ft.2.g, index = "simpson") #    N2 = 1 / Simpson index
+
+
+## Ans
+ans <- c("Archaeosporaceae", "Ambisporaceae", "Pacisporaceae" , "Acaulosporaceae")
+# wrangle input data
+these_taxa<-row.names(ssu.t.taxtab[ssu.t.taxtab$Family%in%ans | ssu.t.taxtab$Class=="Archaeosporomycetes",])
+ft.2.g<- ft.2[,colnames(ft.2)%in%these_taxa] 
+ft.2.g <- ft.2.g[,colSums(ft.2.g) != 0] #  remove empty taxa
+ft.2.g <- ft.2.g /  rowSums(ft.2.g) #  TSS scale
+# Calculate Hill numbers
+data.monthly.2$ans_q0 <- rowSums(ft.2.g > 0) # N0 = Richness = number of species with nonzero counts
+data.monthly.2$ans_q1 <- exp(diversity(ft.2.g, index = "shannon")) #    N1 = exp(Shannon index)
+data.monthly.2$ans_q2 <- 1 / diversity(ft.2.g, index = "simpson") #    N2 = 1 / Simpson index
+
+
+## replace NAs and INF with 0
+cols <- 35:53
+data.monthly.2[, cols] <- lapply(data.monthly.2[, cols], function(x) {
+  x[is.infinite(x) | is.na(x)] <- 0
+  return(x)
+})
+```
+
+#  For supplemetary table 1
+```{r model_alpha, echo=FALSE}
+
+#  post-hoc tests on merged data -- loop 
+ 
+#  lists of variable to run models and times to run reach model at
+vars <- colnames(data.monthly.2)[43:57]
+times <- c("Fall 2022 to Snowmelt","Snowmelt to 06/15/23","06/15/23 to 07/13/23","07/13/23 to 08/16/23","08/16/23 to 09/10/23")
+#  datatables
+model.results <- as.data.frame(matrix(nrow=0,ncol=18))
+colnames(model.results) <- c("Var", "Treatment.F", "Treatment.p", "Time.F", "Time.p", "Int", "Df", "R2", 
+                             "Time1.F", "Time1.p", "Time2.F", "Time2.p", "Time3.F", "Time3.p",
+                             "Time4.F", "Time4.p","Time5.F", "Time5.p")
+
+model.es <- as.data.frame(matrix(nrow=0,ncol=6))
+colnames(model.es) <- c("Var", "Time1.T", "Time2.T", "Time3.T", "Time4.T", "Time5.T")
+
+# Main loop
+for (i in seq_along(vars)) {
+  varname <- vars[i]
+  model.results[i, 1] <- varname
+  model.es[i, 1] <- varname
+  
+  # Full model
+  form <- as.formula(paste0(varname, " ~ WOY.f + Treatment"))
+  full_model <- try(
+    lme(form, random = ~1 | Block/WOY.f, na.action = na.exclude,
+        data = data.monthly.2),
+    silent = TRUE
+  )
+  
+  if (!inherits(full_model, "try-error")) {
+    a <- anova(full_model)
+    model.results[i, 2] <- a["Treatment", "F-value"]
+    model.results[i, 3] <- a["Treatment", "p-value"]
+    model.results[i, 4] <- a["WOY.f", "F-value"]
+    model.results[i, 5] <- a["WOY.f", "p-value"]
+    model.results[i, 6] <- a[1, "F-value"]
+    model.results[i, 7] <- a["WOY.f", "numDF"]
+    model.results[i, 8] <- tryCatch(r.squaredGLMM(full_model)[1], error = function(e) NA)
+  }
+  
+  # Timepoint-specific models
+  for (j in seq_along(times)) {
+    time_label <- times[j]
+    subset_data <- data.monthly.2[data.monthly.2$SI == time_label, ]
+    
+    # Skip if variable is all NA
+    if (all(is.na(subset_data[[varname]]))) {
+      model.results[i, 8 + 2*j - 1] <- NA  # F
+      model.results[i, 8 + 2*j] <- NA      # p
+      model.es[i, j + 1] <- NA             # effect size
+      next
+    }
+    
+    posthoc_model <- try(
+      lme(as.formula(paste0(varname, " ~ Treatment")), random = ~1 | Block,
+          na.action = na.exclude, data = subset_data),
+      silent = TRUE
+    )
+    
+    if (!inherits(posthoc_model, "try-error")) {
+      posthoc_anova <- anova(posthoc_model)
+      model.results[i, 8 + 2*j - 1] <- posthoc_anova["Treatment", "F-value"]
+      model.results[i, 8 + 2*j] <- posthoc_anova["Treatment", "p-value"]
+      eff <- tryCatch(standardise_parameters(posthoc_model)[2,2], error = function(e) NA)
+      model.es[i, j + 1] <- eff
+    } else {
+      model.results[i, 8 + 2*j - 1] <- NA
+      model.results[i, 8 + 2*j] <- NA
+      model.es[i, j + 1] <- NA
+    }
+  }
+}
+
+```
+
+```{r plot alpha, echo=FALSE}
+# Load vegan
+library(vegan)
+
+b<-ggplot(data.monthly.2, aes(x=DSS, y=rhizo_q1, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=4) + 
+  stat_summary(fun = mean, geom = "line", size=1) + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0.9),size = 0.5, width = 0.3) + 
+  scale_color_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_bw()+
+  theme(text=element_text(size=15)) + labs(tag="B") + 
+  annotate("text", x = Inf, y = Inf, label = "Treatment F[1,5] = 0.168, p=0.67", size = 4, vjust = 2, hjust=1.05) + 
+  ylab("Shannon Exponent (q1)") + xlab("Days since snowmelt") +  ggtitle("Rhizophilic AMF - Diversity") + 
+  theme(
+    legend.position = c(.95, .90), 
+    legend.justification = c("right", "top"), 
+    legend.box.just = "right", 
+    text = element_text(size = 12),
+    legend.text = element_text(size = 9))
+
+d<-ggplot(data.monthly.2, aes(x=DSS, y=edapho_q1, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=4) + 
+  stat_summary(fun = mean, geom = "line", size=1) + labs(tag="D") +
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0.9),size = 0.5, width = 0.3) + 
+  scale_color_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_bw()+ 
+  theme(text=element_text(size=15)) + 
+  annotate("text", x = Inf, y = Inf, label = "Treatment F[1,5] = 4.611, p=0.04", size = 4, vjust = 2, hjust=1.05)+
+  ylab("Shannon Exponent (q1)") + xlab("Days since snowmelt") + 
+  ggtitle("Edaphophilic AMF - Diversity") + 
+  theme(
+    legend.position = c(.95, .90), 
+    legend.justification = c("right", "top"), 
+    legend.box.just = "right", 
+    text = element_text(size = 12),
+    legend.text = element_text(size = 9))
+
+
+```
+
+```{r plot everything, echo=FALSE}
+#grid.arrange(a,b,c,d,e,f,g,h,i,ncol=3, widths=c(1,1,.8))
+grid.arrange(a,b,c,d,ncol=2, widths=c(1,.8))
+
+```
+
+# Supplementary Figures
+
+```{r plot alpha_supp, echo=FALSE}
+## --- 1. Define Family+Genus group for each species
+FG <- paste(ssu.t.ig.taxtab$Family,
+            ssu.t.ig.taxtab$Genus,
+            sep = "_")
+names(FG) <- rownames(ssu.t.ig.taxtab)
+
+## --- 2. Sum relative abundances across species within Family+Genus
+ft.2.g <- rowsum(ssu.t.ig.m.fetab, group = FG)
+
+## --- 3. Convert matrix to long format
+long <- as.data.frame(as.table(as.matrix(ft.2.g)))
+names(long) <- c("FamilyGenus", "SampleID", "RelAbund")
+
+## --- 4. Add metadata (SampleID.m must match column names in fetab)
+long <- merge(long,
+              data.monthly,
+              by.x = "SampleID",
+              by.y = "SampleID.m",
+              all.x = TRUE)
+
+tmp <- do.call(rbind, strsplit(as.character(long$FamilyGenus), "_"))
+long$Family <- tmp[, 1]
+long$Genus <- tmp[, 2]
+long$FamilyGenus <- droplevels(factor(long$FamilyGenus))  # drops any leftover levels
+
+
+## --- 5. Plot cumulative rel. abundance over time (using DOY)
+library(ggplot2)
+rhizo <- c("Glomeraceae", "Claroideoglomeraceae", "Paraglomeraceae")
+ans <- c("Archaeosporaceae", "Ambisporaceae", "Pacisporaceae" , "Acaulosporaceae") 
+edapho <- c("Gigasporaceae", "Diversisporaceae")
+
+std <- function(x) sd(x)/sqrt(length(x))
+
+
+a<-ggplot(long[long$Core_type=="ingrowth" & long$Family%in%rhizo & is.na(long$DOY)==FALSE,],
+       aes(x = DOY,
+           y = RelAbund*100,
+           color = Treatment)) +
+    stat_summary(fun = mean, geom = "point", size = 2, ) +
+    stat_summary(fun = mean, geom = "line") +
+    stat_summary(
+      fun.min = function(x) mean(x) - std(x),
+      fun.max = function(x) mean(x) + std(x),
+      geom = "errorbar",
+      position = position_dodge(width = 0.9),
+      size = 0.5, width = 0.3
+    ) +
+  scale_color_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  labs(x = "Day of Year",
+       y = "Cumulative abundance (%)",
+       color = "Family + Genus") +
+  facet_wrap(facets="FamilyGenus", nrow=2,ncol=3,scale="free_y", drop=TRUE) +
+  theme_minimal() + theme(legend.position="none") + 
+  ggtitle("Rhizophilic AMF") +
+  theme(text = element_text(size=12))  + 
+  theme(
+  legend.position = c(0.95, 0.45),  # bottom right inside plot
+  legend.justification = c("right", "top"),
+  legend.background = element_rect(fill = "white", color = "black"),
+  legend.title = element_blank(),
+  legend.text = element_text(size = 12)
+)
+
+b<-ggplot(long[long$Core_type=="ingrowth" & long$Family%in%edapho & is.na(long$DOY)==FALSE,],
+       aes(x = DOY,
+           y = RelAbund*100,
+           color = Treatment)) +
+    stat_summary(fun = mean, geom = "point", size = 2, ) +
+    stat_summary(fun = mean, geom = "line") +
+    stat_summary(
+      fun.min = function(x) mean(x) - std(x),
+      fun.max = function(x) mean(x) + std(x),
+      geom = "errorbar",
+      position = position_dodge(width = 0.9),
+      size = 0.5, width = 0.3
+    ) +
+  scale_color_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  labs(x = "Day of Year",
+       y = "Cumulative abundance (%)",
+       color = "Family + Genus") +
+  facet_wrap(facets="FamilyGenus", nrow=2,ncol=3,scale="free_y", drop=TRUE) +
+  theme_minimal() + theme(legend.position="none") + 
+  ggtitle("Edaphophilic AMF") +
+  theme(text = element_text(size=12))  
+
+c<-ggplot(long[long$Core_type=="ingrowth" & long$Family%in%ans & is.na(long$DOY)==FALSE,],
+       aes(x = DOY,
+           y = RelAbund*100,
+           color = Treatment)) +
+    stat_summary(fun = mean, geom = "point", size = 2, ) +
+    stat_summary(fun = mean, geom = "line") +
+    stat_summary(
+      fun.min = function(x) mean(x) - std(x),
+      fun.max = function(x) mean(x) + std(x),
+      geom = "errorbar",
+      position = position_dodge(width = 0.9),
+      size = 0.5, width = 0.3
+    ) +
+  scale_color_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  labs(x = "Day of Year",
+       y = "Cumulative abundance (%)",
+       color = "Family + Genus") +
+  facet_wrap(facets="FamilyGenus", nrow=2,ncol=3,scale="free_y", drop=TRUE) +
+  theme_minimal() + theme(legend.position="none") + 
+  ggtitle("Ancestral AMF") +
+  theme(text = element_text(size=12))  
+
+ç
+```
+

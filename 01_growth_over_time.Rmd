@@ -1,0 +1,640 @@
+---
+title: "Untitled"
+author: "Hannah Shulman"
+date: "2025-03-05"
+output: html_document
+---
+
+# 0. Setup, input data, do a little wrangling
+```{r setup, include=TRUE, warning=FALSE}
+library(ggplot2)
+library(gridExtra)
+library(emmeans)
+library(nlme)
+library(reshape2)
+library(lmerTest)
+library(lme4)
+library(ggpubr)
+library(dplyr)
+library(parameters)
+library(MuMIn)
+
+
+# #  set wd
+# setwd("~/Desktop/RMBL/RMBL_snowmelt")
+# 
+# ##  load data
+# load("~/Desktop/RMBL/RMBL_snowmelt/Data/snowmelt_01_july2025.RData")
+# std <- function(x) sd(x)/sqrt(length(x))
+# data.monthly$logRB <-log10(data.monthly$root_biomass)
+# 
+# #  make a special factors for models and plotting
+# data.monthly$SI.2 <- gsub(" ", "_", data.monthly$SI) 
+# data.monthly$SI.2 <- gsub("/", "", data.monthly$SI.2) 
+# data.monthly$SI.2 <- factor(data.monthly$SI.2, levels = c("Fall_2022_to_Snowmelt","Snowmelt_to_061523","061523_to_071323","071323_to_081623","081623_to_091023"))
+# data.monthly$WOY.f <- factor(data.monthly$WOY, levels=c(20,22,24,28,33,36))
+# data.monthly$Treatment <-factor(data.monthly$Treatment, levels=c("C", "T"))
+# data.monthly$Plot <-factor(data.monthly$Plot)
+# data.ig$Plot <-factor(data.ig$Plot)
+# data.ig$Block <-factor(data.ig$Block)
+# data.monthly$asep_per_day <- data.monthly$ahl/data.monthly$DOG # normalize to days
+# data.monthly$roots_per_day <- data.monthly$root_biomass/data.monthly$DOG # normalize to days
+# 
+# data.ss$DOS <-NA
+# data.ss[data.ss$Treat=="C",]$DOS <- 152
+# data.ss[data.ss$Treat=="T",]$DOS <- 136
+# data.ss$DSS <- data.ss$DOY - data.ss$DOS 
+# 
+# # add TMS data to NDVI
+# data.ndvi$VSM<-NA
+# data.ndvi$ST<-NA
+# for(i in 1:nrow(data.ndvi)){
+#   d<-data.tms[data.tms$year==data.ndvi[i,]$Year & data.tms$DOY==data.ndvi[i,]$DOY,3:4]
+#   if(nrow(d)!=0){data.ndvi[i,14:15]<-d}
+#   }
+
+load("01_growth_over_time.RData")
+```
+
+#  1. Calculate cumulative root & hyphal growth and model treatment effect
+##  Figures 3A & 3D
+```{r model_and_plot_sums}
+#  1A linear models 
+
+#. AM hyphal growth in ingrowth core -- Figure 3A
+sums$asep_per_day <- sums$asep_length.m/sums$Days # normalize to days
+model<-lmer(asep_per_day ~ Treatment + (1|Block),  data = sums[sums$Coretype=="ingrowth",])
+anova(model)
+standardise_parameters(model)
+
+#. AM hyphal growth in root exclusion core
+model<-lmer(asep_per_day ~ Treatment + (1|Block),  data = sums[sums$Coretype=="exclusion",])
+anova(model)
+standardise_parameters(model)
+
+#  Root growth in ingrowth core -- Figure 3D
+sums$rb_per_day <- sums$Root_biomass.m/sums$Days # normalize to days
+model<-lmer(rb_per_day ~ Treatment + (1|Block),  data = sums[sums$Coretype=="ingrowth",])
+anova(model)
+standardise_parameters(model)
+
+#  make plots 
+A<-ggplot(sums[sums$Coretype=="ingrowth",], aes(x=Treatment, y=asep_length.m/1000/Days, fill=Treatment)) + 
+stat_summary(fun = mean,geom = "bar", colour = "black", width = .75,
+             position = position_dodge(width = 0.9),size = .4) +
+stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0.9),size = 0.5, width = 0.3) +
+ylab(expression("aseptate hyphae, " * m ~ g^{-1} ~ "soil" ~ day^{-1})) + 
+scale_fill_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) + 
+theme_bw()+ theme(legend.position = "none")+ 
+labs(tag = "A") + 
+theme(text = element_text(size=15), panel.grid = element_blank()) + ylim(0,0.2)+
+geom_signif(comparisons = list(c("C", "T")), map_signif_level=TRUE,textsize = 8,vjust = 0.4) +
+  ggtitle("Total AMF Production") + 
+  geom_jitter(
+    data = sums[sums$Coretype=="ingrowth",],
+    aes(x = Treatment, y = asep_length.m/1000/Days, fill = Treatment),
+    position = position_jitterdodge(jitter.width = 0.2, dodge.width = 0.9),
+    shape = 21, colour = "black", size = 2, alpha = 0.7)
+
+D<-ggplot(sums[sums$Coretype=="ingrowth",], aes(x=Treatment, y=Root_biomass.m/Days, fill=Treatment)) +
+stat_summary(fun = mean,geom = "bar", colour = "black", width = .75,
+             position = position_dodge(width = 0.9),size = .4) +
+stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0.9),size = 0.5, width = 0.3) +
+ylab(expression("aseptate hyphae (" * m ~ g^{-1} ~ "soil" ~ day^{-1} * ")")) + 
+scale_fill_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) + 
+theme_bw()+ theme(legend.position = "none", panel.grid = element_blank())+ 
+labs(tag = "D") + 
+theme(text = element_text(size=15))  + 
+  ggtitle("Total Root Production") +
+geom_signif(comparisons = list(c("C", "T")), map_signif_level=TRUE,textsize = 4,vjust = 0.2) +
+    geom_jitter(
+    data = sums[sums$Coretype=="ingrowth",],
+    aes(x = Treatment, y = Root_biomass.m/Days, fill = Treatment),
+    position = position_jitterdodge(jitter.width = 0.2, dodge.width = 0.9),
+    shape = 21, colour = "black", size = 2, alpha = 0.7)
+
+```
+
+#  2. Model responses over time 
+## Testing to see if treatment influences growth overall and during the individual intervals
+##  Supplementary table 1
+```{r model_2}
+#  post-hoc tests on merged data -- loop 
+ 
+#  lists of variable to run models and times to run reach model at
+vars <- c("asep_per_day","roots_per_day","ndvi","soil_moisture","resin_NH4_perday","resin_NO3_perday","P_per_day","K_per_day","Ca_per_day","Al_per_day","soil_NH4", "soil_NO3", "pH", "ahl", "root_biomass", "SOM.percent")
+times <- c("Fall 2022 to Snowmelt","Snowmelt to 06/15/23","06/15/23 to 07/13/23","07/13/23 to 08/16/23","08/16/23 to 09/10/23")
+#  datatables
+model.results <- as.data.frame(matrix(nrow=0,ncol=18))
+colnames(model.results) <- c("Var", "Treatment.F", "Treatment.p", "Time.F", "Time.p", "Int", "Df", "R2", 
+                             "Time1.F", "Time1.p", "Time2.F", "Time2.p", "Time3.F", "Time3.p",
+                             "Time4.F", "Time4.p","Time5.F", "Time5.p")
+
+model.es <- as.data.frame(matrix(nrow=0,ncol=6))
+colnames(model.es) <- c("Var", "Time1.T", "Time2.T", "Time3.T", "Time4.T", "Time5.T")
+
+# Main loop
+for (i in seq_along(vars)) {
+  varname <- vars[i]
+  model.results[i, 1] <- varname
+  model.es[i, 1] <- varname
+  
+  # Full model
+  form <- as.formula(paste0(varname, " ~ WOY.f + Treatment"))
+  full_model <- try(
+    lme(form, random = ~1 | Block/WOY.f, na.action = na.exclude, 
+        data = data.monthly[data.monthly$Core_type == "ingrowth",]),
+    silent = TRUE
+  )
+  
+  if (!inherits(full_model, "try-error")) {
+    a <- anova(full_model)
+    model.results[i, 2] <- a["Treatment", "F-value"]
+    model.results[i, 3] <- a["Treatment", "p-value"]
+    model.results[i, 4] <- a["WOY.f", "F-value"]
+    model.results[i, 5] <- a["WOY.f", "p-value"]
+    model.results[i, 6] <- a[1, "F-value"]
+    model.results[i, 7] <- a["WOY.f", "numDF"]
+    model.results[i, 8] <- tryCatch(r.squaredGLMM(full_model)[1], error = function(e) NA)
+  }
+  
+  # Timepoint-specific models
+  for (j in seq_along(times)) {
+    time_label <- times[j]
+    subset_data <- data.monthly[data.monthly$Core_type == "ingrowth" & data.monthly$SI == time_label, ]
+    
+    # Skip if variable is all NA
+    if (all(is.na(subset_data[[varname]]))) {
+      model.results[i, 8 + 2*j - 1] <- NA  # F
+      model.results[i, 8 + 2*j] <- NA      # p
+      model.es[i, j + 1] <- NA             # effect size
+      next
+    }
+    
+    posthoc_model <- try(
+      lme(as.formula(paste0(varname, " ~ Treatment")), random = ~1 | Block,
+          na.action = na.exclude, data = subset_data),
+      silent = TRUE
+    )
+    
+    if (!inherits(posthoc_model, "try-error")) {
+      posthoc_anova <- anova(posthoc_model)
+      model.results[i, 8 + 2*j - 1] <- posthoc_anova["Treatment", "F-value"]
+      model.results[i, 8 + 2*j] <- posthoc_anova["Treatment", "p-value"]
+      eff <- tryCatch(standardise_parameters(posthoc_model)[2,2], error = function(e) NA)
+      model.es[i, j + 1] <- eff
+    } else {
+      model.results[i, 8 + 2*j - 1] <- NA
+      model.results[i, 8 + 2*j] <- NA
+      model.es[i, j + 1] <- NA
+    }
+  }
+}
+
+#write.table(model.es, file="~/Desktop/RMBL/RMBL_snowmelt/Data/Table1_Betas_04302025.csv")
+#write.table(model.results, file="~/Desktop/RMBL/RMBL_snowmelt/Data/Table1_04302025.csv")
+```
+
+#  3. Plot ingrowth data
+## Figures 3B & 3E
+```{r plot_ah_ingrowth}
+
+# prepare p values
+SI_levels <- c("Fall 2022 to Snowmelt","Snowmelt to 06/15/23","06/15/23 to 07/13/23","07/13/23 to 08/16/23","08/16/23 to 09/10/23")
+p.values <- as.numeric(model.results[1,c(10,12,14,16,18)])
+pval_data <- data.frame(
+  SI = SI_levels,p = p.values, group1 = "C",group2 = "T") %>%
+  mutate(significance = case_when(is.na(p) ~ "n.s.",p < 0.001 ~ "***",p < 0.01 ~ "**", p < 0.05 ~ "*", p < 0.1 ~ ".",TRUE ~ "n.s."))
+shared_max_y <- data.monthly %>% # Get the global max y-value across all SI/Treatment combos
+  filter(Core_type == "ingrowth") %>%
+  summarise(max_y = max(ahl / 1000 / DOG, na.rm = TRUE)) %>%
+  pull(max_y)
+pval_data <- pval_data %>% #Set shared y-position for all SI levels
+  mutate(y.position = shared_max_y + 0.02)
+
+# relabel x-axis
+label_key <- c(
+  "Fall 2022 to Snowmelt" = "Under snow",
+  "Snowmelt to 06/15/23" = "Snowmelt",
+  "06/15/23 to 07/13/23" = "Late Spring",
+  "07/13/23 to 08/16/23" = "Dry-down",
+  "08/16/23 to 09/10/23" = "Monsoon"
+)
+
+b<-ggplot() + 
+  stat_summary(
+    data = data.monthly[data.monthly$Core_type == "ingrowth",],
+    aes(x = SI, y = ahl/1000/DOG, fill = Treatment),
+    fun = mean, geom = "bar", colour = "black", width = .75,
+    position = position_dodge(width = 0.9), size = .4
+  ) +
+  stat_summary(
+    data = data.monthly[data.monthly$Core_type == "ingrowth",],
+    aes(x = SI, y = ahl/1000/DOG, fill = Treatment),
+    fun.min = function(x) mean(x) - std(x), 
+    fun.max = function(x) mean(x) + std(x), 
+    geom = "errorbar", position = position_dodge(width = 0.9), 
+    size = 0.5, width = 0.3
+  ) +
+  stat_pvalue_manual(
+    data = pval_data,
+    label = "significance",
+    x = "SI", xmin = "SI", xmax = "SI", 
+    y.position = 0.3,
+    tip.length = 0.01, bracket.size = 0.5, size = 7
+  ) +
+  ylab(expression("aseptate hyphae, " * m ~ g^{-1} ~ "soil" ~ day^{-1})) + xlab("") +
+  scale_x_discrete(labels = label_key) + 
+  scale_fill_manual(values = c("#2E70DB", "#DCA338"), 
+                    labels = c("Control", "Early Snowmelt")) +  
+  theme_bw() + theme(text = element_text(size=15))  + 
+  theme(legend.position = "none",
+        axis.text.x = element_text(angle = 30, hjust = 1),
+        panel.grid = element_blank()) + 
+  labs(tag = "B")+
+  ggtitle("AM Fungal Hyphal Production Over Time")  +
+  geom_jitter(
+    data = data.monthly[data.monthly$Core_type == "ingrowth",],
+    aes(x = SI, y = ahl/1000/DOG, fill = Treatment),
+    position = position_jitterdodge(jitter.width = 0.2, dodge.width = 0.9),
+    shape = 21, colour = "black", size = 2, alpha = 0.7)
+```
+
+```{r plot_root_ingrowth}
+
+#  post-hoc tests on merged data
+
+#  plot
+# prepare p values
+SI_levels <- c("Fall 2022 to Snowmelt","Snowmelt to 06/15/23","06/15/23 to 07/13/23","07/13/23 to 08/16/23","08/16/23 to 09/10/23")
+p.values <- as.numeric(model.results[2,c(10,12,14,16,18)])
+pval_data <- data.frame(
+  SI = SI_levels,p = p.values, group1 = "C",group2 = "T") %>%
+  mutate(significance = case_when(is.na(p) ~ "n.s.",p < 0.001 ~ "***",p < 0.01 ~ "**", p < 0.05 ~ "*", p < 0.1 ~ ".",TRUE ~ "n.s."))
+shared_max_y <- data.monthly %>% # Get the global max y-value across all SI/Treatment combos
+  filter(Core_type == "ingrowth") %>%
+  summarise(max_y = max(roots_per_day, na.rm = TRUE)) %>%
+  pull(max_y)
+pval_data <- pval_data %>% #Set shared y-position for all SI levels
+  mutate(y.position = shared_max_y-.017)
+
+e<-ggplot() + 
+  stat_summary(
+    data = data.monthly[data.monthly$Core_type == "ingrowth",],
+    aes(x = SI, y = roots_per_day, fill = Treatment),
+    fun = mean, geom = "bar", colour = "black", width = .75,
+    position = position_dodge(width = 0.9), size = .4
+  ) +
+  stat_summary(
+    data = data.monthly[data.monthly$Core_type == "ingrowth",],
+    aes(x = SI, y = roots_per_day, fill = Treatment),
+    fun.min = function(x) mean(x) - std(x), 
+    fun.max = function(x) mean(x) + std(x), 
+    geom = "errorbar", position = position_dodge(width = 0.9), 
+    size = 0.5, width = 0.3
+  ) +
+  stat_pvalue_manual(
+    data = pval_data,
+    label = "significance",
+    x = "SI", xmin = "SI", xmax = "SI", 
+    y.position = .025,
+    tip.length = 0.01, bracket.size = 0.5, size = 7
+  ) +
+  ylab(expression("root biomass, " * g ~ core^{-1} ~ day^{-1})) + xlab("") +
+  scale_x_discrete(labels = label_key) + 
+  scale_fill_manual(values = c("#2E70DB", "#DCA338"), 
+                    labels = c("Control", "Early Snowmelt")) +  
+   theme_bw() + theme(text = element_text(size=15))  + 
+  theme(legend.position = "none",    panel.grid = element_blank(),
+        axis.text.x = element_text(angle = 30, hjust = 1)) + 
+  labs(tag = "E")+
+  ggtitle("Root Production Over Time")  +
+  geom_jitter(
+    data = data.monthly[data.monthly$Core_type == "ingrowth",],
+    aes(x = SI, y = roots_per_day, fill = Treatment),
+    position = position_jitterdodge(jitter.width = 0.2, dodge.width = 0.9),
+    shape = 21, colour = "black", size = 2, alpha = 0.7) + ylim(0,.03)
+
+```
+
+```{r calculate_percent_change}
+percent_change <- function(agg_df) {
+  control <- agg_df[agg_df$Treatment == "C", 2]
+  treatment <- agg_df[agg_df$Treatment == "T", 2]
+  change <- (treatment - control) / control * 100
+  return(change)
+}
+
+# calculate means 
+df <- subset(sums, Coretype == "ingrowth")
+ag <- aggregate((asep_length.m / 1000 / Days) ~ Treatment, data = df, mean)
+percent_change(ag)
+
+df <- subset(sums, Coretype == "ingrowth")
+ag<-aggregate((Root_biomass.m/Days ~ Treatment), data = df, mean)
+percent_change(ag)  
+
+df <- data.monthly[data.monthly$Core_type == "ingrowth" & data.monthly$SI=="Snowmelt to 06/15/23",]
+ag<-aggregate((ahl/1000/DOG ~ Treatment), data = df, mean)
+percent_change(ag)  
+
+df <- data.monthly[data.monthly$Core_type == "ingrowth" & data.monthly$SI=="07/13/23 to 08/16/23",]
+ag<-aggregate((ahl/1000/DOG ~ Treatment), data = df, mean)
+percent_change(ag)  
+
+df <- data.monthly[data.monthly$Core_type == "ingrowth" & data.monthly$SI=="Fall 2022 to Snowmelt",]
+ag<-aggregate((ahl ~ Treatment), data = df, mean)
+percent_change(ag)  
+
+anova(lme(ahl~Treatment, random = ~1 | Block, na.action = na.exclude, data = df))
+
+```
+
+#  4. Standing Stock plots and TAC models
+## Figures 3C & 3F + overlaid stats
+```{r model_ah_ss}
+model<-nlme::lme(asep_length ~  DSS*Treatment, 
+          correlation = corARMA(form = ~ DOY | Plot, p=1,q=0), #TAC
+          random = ~1 | Plot,
+          data = data.ss, na.action = "na.omit",
+          control = lmeControl(msMaxIter = 5000, msMaxEval = 5000))
+anova(model)
+#standardise_parameters(model) # Standardized coefficients
+
+c<-ggplot(data.ss, aes(x=DOY, y=asep_length/1000, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", size = 0.5, width = 0.3) + 
+  scale_color_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+ ylab(expression("AM fungal hyphae (" * m ~ g^{-1} ~ "soil" * ")"))+ xlab("Day of Year") + 
+  theme_bw()+  labs(tag = "C")  + 
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  annotate("text", x = Inf, y = Inf, label = "Treatment F[1,8]= 0.592, p=0.44", size = 5, vjust = 2, hjust=1.1) + 
+  theme(text = element_text(size=15)) +
+  ggtitle("Standing Stock of AM Fungal Hyphae") + 
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    text = element_text(size = 15),
+    panel.grid = element_blank(),
+    legend.position = c(.95, .90), legend.justification = c("right", "top"), 
+    legend.box.just = "right", legend.margin = margin(6, 6, 6, 6)) 
+
+```
+
+```{r model_root_ss}
+model<-nlme::lme(Root_biomass_g ~  Treatment * WOY.f, 
+          correlation = corARMA(form = ~ DOY | Block/Plot, p=1,q=0),
+          random = ~1 | Block/Plot,
+          data = data.ss, na.action = "na.omit",
+          control = lmeControl(msMaxIter = 5000, msMaxEval = 5000))
+anova(model)
+#standardise_parameters(model) # Standardized coefficients
+
+f<-ggplot(data.ss[is.na(data.ss$Root_biomass_g)==FALSE,], aes(x=DOY, y=Root_biomass_g, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", size = 0.5, width = 0.3) + 
+  scale_color_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  ylab("Root biomass (g)") + xlab("Day of Year")+
+  theme_bw()+ theme(legend.position = "none") + labs(tag = "F")  + 
+  annotate("text", x = Inf, y = Inf, label = "Treatment*Time F[1,8]= 2.19, p=0.04", size = 5, vjust = 2, hjust=1.05) + 
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  theme(text = element_text(size=15), panel.grid = element_blank()) +
+  ggtitle("Standing Stock of Roots")
+
+
+
+grid.arrange(A,b,c,D,e,f,nrow=2, widths=c(0.5,0.9,0.75))
+
+```
+
+#  5. NDVI data for figure 2
+```{r NDVI}
+dates <- c("2023-05-16", "2023-05-30", "2023-06-19", "2023-07-18", "2023-08-21")
+days <- c(30,136, 152, 166, 194,228)
+labels <- c("Under Snow","Early snowmelt", "Control snowmelt", "Late Spring", "Dry-down", "Monsoon")
+label_df <- data.frame(days = days, label = labels)
+p<-ggplot(data.ndvi[data.ndvi$Year == 2023, ], 
+       aes(x = DOY, y = ndvi_mean, color = Treat, group = Treat)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0),size = 0.5, width = 0.3) + 
+  scale_color_manual("Treatment", values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  # Add vertical lines for each key date
+  geom_vline(data = label_df, aes(xintercept = days), 
+             linetype = "dashed", color = "gray40", linewidth = 0.5) +
+  # Add text labels above the plot for each line
+  geom_text(data = label_df, aes(x = days, y = 1.0, label = label), 
+            inherit.aes = FALSE, angle = 45, vjust = -0.4, hjust = 0, size = 4) +
+  coord_cartesian(clip = "off") +  # allow labels to go outside plot area
+  ylim(-.05, 1.0) +  ylab("Greenness (NDVI)") + xlab("Day of Year") +
+  ggtitle("Greenness") +
+  labs(tag = "B") +
+  theme_minimal() + 
+  scale_x_continuous(breaks=seq(30,352,20))+
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    plot.title = element_text(margin = margin(b = 70)),
+    text = element_text(size = 15),
+    #plot.margin = margin(20, 10, 10, 10),
+    panel.grid = element_blank(),
+    legend.position = c(.95, .95), legend.justification = c("right", "top"), 
+    legend.box.just = "right", legend.margin = margin(6, 6, 6, 6)) 
+
+# import picture and plot them together
+library(jpeg)
+library(grid)
+img <- readJPEG("drone_image_05232023.jpg")
+g_img <- rasterGrob(img, interpolate = TRUE)
+grid.arrange(g_img, p, nrow = 1,widths=c(0.6,1))
+```
+
+#  6. Make empty plots / traceable trends for conceptual diagram (Figure 1)
+```{r conceptual_fig}
+# make an empty plot to fill in with cartoons
+dates <- c("2023-05-16", "2023-05-30", "2023-06-19", "2023-07-18", "2023-08-21")
+days <- c(30,136, 152, 166, 194,228)
+labels <- c("Under Snow","Early snowmelt", "Control snowmelt", "Late Spring", "Dry-down", "Monsoon")
+label_df <- data.frame(days = days, label = labels)
+
+#  A - big plot
+ggplot(data.ndvi[data.ndvi$Year == 2023, ], 
+       aes(x = DOY, y = ndvi_mean, color = Treat, group = Treat)) + 
+  geom_line(size = 0) +
+  # Add vertical lines for each key date
+  geom_vline(data = label_df, aes(xintercept = days), 
+             linetype = "dashed", color = "gray40", linewidth = 0.5) +
+  # Add text labels above the plot for each line
+  geom_text(data = label_df, aes(x = days, y = 1.05, label = label), 
+            inherit.aes = FALSE, angle = 45, vjust = -0.4, hjust = 0, size = 4) +
+  coord_cartesian(clip = "off") +  # allow labels to go outside plot area
+  ylim(0, 1.05) +  ylab(" ") + xlab("Day of Year") +
+  ggtitle(" ") +
+  #labs(tag = "A") +
+  theme_minimal() + 
+  scale_x_continuous(breaks=seq(30,352,20))+
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.text.y = element_blank(),
+    plot.title = element_text(margin = margin(b = 70)),
+    text = element_text(size = 15),
+    plot.margin = margin(20, 10, 10, 10),
+    legend.position = "none",
+    panel.grid = element_blank())+
+  ggtitle("A) Mycorrhizal Phenology in Ambient (Control) Conditions")
+
+#  A - big plot
+ggplot(data.ndvi[data.ndvi$Year == 2023, ], 
+       aes(x = DOY, y = ndvi_mean, color = Treat, group = Treat)) + 
+  geom_line(size = 0) +
+  # Add vertical lines for each key date
+  geom_vline(data = label_df, aes(xintercept = days), 
+             linetype = "dashed", color = "gray40", linewidth = 0.5) +
+  # Add text labels above the plot for each line
+  geom_text(data = label_df, aes(x = days, y = 1.05, label = label), 
+            inherit.aes = FALSE, angle = 45, vjust = -0.4, hjust = 0, size = 4) +
+  coord_cartesian(clip = "off") +  # allow labels to go outside plot area
+  ylim(0, 1.05) +  ylab(" ") + xlab("Day of Year") +
+  ggtitle(" ") +
+  #labs(tag = "A") +
+  theme_minimal() + 
+  scale_x_continuous(breaks=seq(30,352,20))+
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.text.y = element_blank(),
+    plot.title = element_text(margin = margin(b = 70)),
+    text = element_text(size = 15),
+    plot.margin = margin(20, 10, 10, 10),
+    legend.position = "none",
+    panel.grid = element_blank())+
+  ggtitle("A) Mycorrhizal Phenology in Ambient (Control) Conditions")
+
+#  B & C - smaller plots
+ggplot(data.ndvi[data.ndvi$Year == 2023, ], 
+       aes(x = DOY, y = ndvi_mean, color = Treat, group = Treat)) + 
+  geom_line(size = 0) +
+  # Add vertical lines for each key date
+  geom_vline(data = label_df, aes(xintercept = days), 
+             linetype = "dashed", color = "gray40", linewidth = 0.5) +
+  # Add text labels above the plot for each line
+  #geom_text(data = label_df, aes(x = days, y = 1.05, label = label), 
+  #          inherit.aes = FALSE, angle = 45, vjust = -0.4, hjust = 0, size = 4) +
+  coord_cartesian(clip = "off") +  # allow labels to go outside plot area
+  ylim(0, 1.05) +  ylab(" ") + xlab("Day of Year") +
+  ggtitle(" ") +
+  #labs(tag = "A") +
+  theme_minimal() + 
+  scale_x_continuous(breaks=seq(30,352,20))+
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.text.y = element_blank(),
+    #plot.title = element_text(margin = margin(b = 70)),
+    text = element_text(size = 15),
+    plot.margin = margin(20, 10, 10, 10),
+    legend.position = "none",
+    panel.grid = element_blank())+
+  ggtitle("B) H1-2: Phenological Asynchrony \nReduces Mycorrhizal Growth")
+  #ggtitle("C) H3: Temporal Niches of AM Fungal \n Functional Guilds")
+
+
+
+
+
+
+
+#  make more graphs to trace
+ggplot(data.tms[data.tms$year==2023,], aes(x=DOY, y=volumetricsoilmoisture, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0),size = 0.5, width = 0.3) + 
+  scale_color_manual("Treatment", values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  ylab("NDVI") + xlab("Day of Year") +
+  theme_minimal()+ 
+  scale_x_continuous(breaks=seq(30,352,10))+xlim(30,350)+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = c(.95, .95), legend.justification = c("right", "top"), legend.box.just = "right", legend.margin = margin(6, 6, 6, 6),text = element_text(size = 15)) + 
+  ggtitle("Effect of early snowmelt on soil moisture")
+
+ggplot(data.monthly[data.monthly$Core_type=="ingrowth",], aes(x=DOY, y=asep_per_day, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0),size = 0.5, width = 0.3) + 
+  scale_color_manual("Treatment", values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_minimal()+ 
+  scale_x_continuous(breaks=seq(30,352,10))+xlim(30,350)+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = c(.95, .95), legend.justification = c("right", "top"), legend.box.just = "right", legend.margin = margin(6, 6, 6, 6),text = element_text(size = 15)) + 
+  ggtitle("Effect of early snowmelt on amhl")
+
+ggplot(data.ss, aes(x=DOY, y=asep_length, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0),size = 0.5, width = 0.3) + 
+  scale_color_manual("Treatment", values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_minimal()+ 
+  scale_x_continuous(breaks=seq(30,352,10))+ xlim(30,350)+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = c(.95, .95), legend.justification = c("right", "top"), legend.box.just = "right", legend.margin = margin(6, 6, 6, 6),text = element_text(size = 15)) + 
+  ggtitle("Effect of early snowmelt on amhl")
+
+ggplot(data.monthly[data.monthly$Core_type=="ingrowth",], aes(x=DOY, y=resin_NH4_perday, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0),size = 0.5, width = 0.3) + 
+  scale_color_manual("Treatment", values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_minimal()+ 
+  scale_x_continuous(breaks=seq(30,352,10))+xlim(30,350)+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = c(.95, .95), legend.justification = c("right", "top"), legend.box.just = "right", legend.margin = margin(6, 6, 6, 6),text = element_text(size = 15)) + 
+  ggtitle("Effect of early snowmelt on amhl")
+
+ggplot(data.ss, aes(x=DOY, y=RB_dryroot_g, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0),size = 0.5, width = 0.3) + 
+  scale_color_manual("Treatment", values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_minimal()+ 
+  scale_x_continuous(breaks=seq(30,352,10))+ xlim(30,350)+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = c(.95, .95), legend.justification = c("right", "top"), legend.box.just = "right", legend.margin = margin(6, 6, 6, 6),text = element_text(size = 15)) 
+
+ggplot(data.monthly[data.monthly$Core_type=="ingrowth",], aes(x=DOY, y=roots_per_day, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0),size = 0.5, width = 0.3) + 
+  scale_color_manual("Treatment", values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_minimal()+ 
+  scale_x_continuous(breaks=seq(30,352,10))+xlim(30,350)+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = c(.95, .95), legend.justification = c("right", "top"), legend.box.just = "right", legend.margin = margin(6, 6, 6, 6),text = element_text(size = 15)) 
+
+ggplot(data.monthly[data.monthly$Core_type=="ingrowth",], aes(x=DOY, y=resin_NO3_perday, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0),size = 0.5, width = 0.3) + 
+  scale_color_manual("Treatment", values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_minimal()+ 
+  scale_x_continuous(breaks=seq(30,352,10))+xlim(30,350)+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = c(.95, .95), legend.justification = c("right", "top"), legend.box.just = "right", legend.margin = margin(6, 6, 6, 6),text = element_text(size = 15)) + 
+  ggtitle("Effect of early snowmelt on amhl")
+
+ggplot(data.monthly[data.monthly$Core_type=="ingrowth",], aes(x=DOY, y=P_per_day, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0),size = 0.5, width = 0.3) + 
+  scale_color_manual("Treatment", values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_minimal()+ 
+  scale_x_continuous(breaks=seq(30,352,10))+xlim(30,350)+
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = c(.95, .95), legend.justification = c("right", "top"), legend.box.just = "right", legend.margin = margin(6, 6, 6, 6),text = element_text(size = 15)) + 
+  ggtitle("Effect of early snowmelt on amhl")
+
+
+```
+

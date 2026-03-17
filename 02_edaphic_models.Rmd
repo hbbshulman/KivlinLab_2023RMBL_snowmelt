@@ -1,0 +1,497 @@
+---
+title: "Untitled"
+author: "Hannah Shulman"
+date: "2025-04-01"
+output: html_document
+---
+# 0. Setup
+```{r setup, include=TRUE}
+library(ggplot2)
+library(gridExtra)
+library(emmeans)
+library(nlme)
+library(reshape2)
+library(lmerTest)
+library(lme4)
+library(ggpubr)
+library(parameters)
+library(MuMIn)
+library(MASS)
+library(car)
+library(rlang)
+
+#  set wd
+setwd("~/Desktop/RMBL/RMBL_snowmelt")
+
+# ##  load data
+# load("~/Desktop/RMBL/RMBL_snowmelt/Data/snowmelt_01_july2025.RData")
+# std <- function(x) sd(x)/sqrt(length(x))
+# data.monthly$logRB <-log10(data.monthly$root_biomass)
+# data.monthly$asep_per_day <- data.monthly$ahl/data.monthly$DOG # normalize to days
+# data.monthly$log_roots_per_day <- data.monthly$logRB/data.monthly$DOG # normalize to days
+# 
+# 
+# data.ndvi$DOS <-NA
+# data.ndvi[data.ndvi$Treat=="C",]$DOS <- 152
+# data.ndvi[data.ndvi$Treat=="T",]$DOS <- 136
+# data.ndvi$DSS <- data.ndvi$DOY - data.ndvi$DOS 
+# data.ss$DOS <-NA
+# data.ss[data.ss$Treat=="C",]$DOS <- 152
+# data.ss[data.ss$Treat=="T",]$DOS <- 136
+# data.ss$DSS <- data.ss$DOY - data.ss$DOS 
+# 
+# # #  make a special factors for models and plotting
+# data.monthly$SI.2 <- gsub(" ", "_", data.monthly$SI)
+# data.monthly$SI.2 <- gsub("/", "", data.monthly$SI.2)
+# data.monthly$SI.2 <- factor(data.monthly$SI.2, levels = c("Fall_2022_to_Snowmelt","Snowmelt_to_061523","061523_to_071323","071323_to_081623","081623_to_091023"))
+# data.monthly$WOY.f <- factor(data.monthly$WOY, levels=c(20,22,24,28,33,36))
+# data.monthly$Treatment <-factor(data.monthly$Treatment, levels=c("C", "T"))
+# data.monthly$Plot <-factor(data.monthly$Plot)
+# data.ig$Plot <-factor(data.ig$Plot)
+# data.ig$Block <-factor(data.ig$Block)
+# data.monthly$asep_per_day <- data.monthly$ahl/data.monthly$DOG # normalize to days
+# data.monthly$sep_per_day <- data.monthly$shl/data.monthly$DOG # normalize to days
+# data.monthly$roots_per_day <- data.monthly$root_biomass/data.monthly$DOG # normalize to days
+# data.monthly$log_roots_per_day <- log(data.monthly$roots_per_day)
+
+load("02_edaphic_models.RData")
+```
+
+# 1. Plot responses against day of year (Figure 4)
+## annotated with data in supplementary table 1
+```{r edaphic_graphs, echo=FALSE}
+
+# function
+make_plot <- function(data, x, y) {
+  ggplot(data, aes(x = {{x}}, y = {{y}}, color = Treatment, group = Treatment)) + 
+    stat_summary(fun = mean, geom = "point", size = 4, shape = 1) +
+    stat_summary(fun = mean, geom = "line") +
+    stat_summary(
+      fun.min = function(x) mean(x) - std(x),
+      fun.max = function(x) mean(x) + std(x),
+      geom = "errorbar",
+      position = position_dodge(width = 0.9),
+      size = 0.5, width = 0.3
+    ) +
+    geom_point(aes(fill = Treatment),
+               shape = 21, colour = "black", size = 2, alpha = 0.7) +
+    scale_color_manual(values = c("#2E70DB", "#DCA338"),
+                       labels = c("Control", "Early Snowmelt")) +
+    scale_fill_manual(values = c("#2E70DB", "#DCA338"),
+                      labels = c("Control", "Early Snowmelt")) +
+    theme_bw() +
+    theme(text = element_text(size = 15), legend.position = "none",
+    panel.grid = element_blank()
+    )}
+
+# AM fungal hyphal production
+amf <- make_plot(data.monthly[data.monthly$Core_type == "ingrowth",], DOY, ahl/1000/DOG) +
+  ylab(expression("Aseptate hyphae, m g"^-1*" day"^-1)) +
+  xlab("Day of Year") +
+  annotate("text", x = Inf, y = Inf, label = "F[1,5] = 45.369, p = 0.007", size = 4, vjust = 2, hjust = 1.1) +
+  labs(tag = "D") +
+  ggtitle("AM fungal hyphal production") 
+
+# Root production
+rb <- make_plot(data.monthly[data.monthly$Core_type == "ingrowth",], DOY, root_biomass/DOG) +
+  ylab(expression("Root biomass, g core"^-1*" day"^-1)) +
+  xlab("Day of Year") +
+  annotate("text", x = Inf, y = Inf, label = "F[1,5] = 5.676, p = 0.076", size = 4, vjust = 2, hjust = 1.1) +
+  labs(tag = "E") +
+  ggtitle("Root production")
+
+# Available phosphorus
+p <- make_plot(data.monthly[data.monthly$Core_type == "ingrowth",], DOY, P_per_day) +
+  ylab(expression("Available P, nmol day"^-1)) +
+  xlab("Day of Year") +
+  annotate("text", x = Inf, y = Inf, label = "F[1,5] = 8.555, p = 0.043", size = 4, vjust = 2, hjust = 1.1) +
+  labs(tag = "C") +
+  ggtitle("Available P")
+
+# Available ammonium
+nh4.a <- make_plot(data.monthly[data.monthly$Core_type == "ingrowth",], DOY, resin_NH4_perday) +
+  ylab(expression("Available NH"[4]^"+"*", nmol day"^-1)) +
+  xlab("Day of Year") +
+  annotate("text", x = Inf, y = Inf, label = "F[1,5] = 14.279, p = 0.002", size = 4, vjust = 2, hjust = 1.1) +
+  labs(tag = "A") +
+  ggtitle(expression("Available NH"[4]^"+")) +
+  theme(
+  legend.position = c(0.95, 0.85),  # top right inside plot
+  legend.justification = c("right", "top"),
+  legend.background = element_rect(fill = "white", color = "black"),
+  legend.title = element_blank(),
+  legend.text = element_text(size = 13)
+)
+
+# Available nitrate
+no3.a <- make_plot(data.monthly[data.monthly$Core_type == "ingrowth",], DOY, resin_NO3_perday) +
+  ylab(expression("Available NO"[3]^"-"*", nmol day"^-1)) +
+  xlab("Day of Year") +
+  annotate("text", x = Inf, y = Inf, label = "F[1,5] = 0.110, p = 0.757", size = 4, vjust = 2, hjust = 1.1) +
+  labs(tag = "B") +
+  ggtitle(expression("Available NO"[3]^"-"))
+
+# Soil organic matter
+som <- make_plot(data.monthly[data.monthly$Core_type == "ingrowth",], DOY, SOM.percent*100) +
+  ylab("% Soil Organic Matter") +
+  xlab("Day of Year") +
+  annotate("text", x = Inf, y = Inf, label = "F[1,5] = 26.704, p = 0.007", size = 4, vjust = 2, hjust = 1.1) +
+  labs(tag = "F") +
+  ggtitle("Soil Organic Matter")
+
+
+grid.arrange(nh4.a,no3.a,p,amf,rb,som,ncol=3)
+
+```
+
+# 2. MELMS w TAC and model selection, edaphic drivers of growth 
+## output in supplementary table 2
+```{r full_edaphic_models, echo=FALSE}
+#  subset data for models
+data.2 = data.monthly[data.monthly$Core_type=="ingrowth" & is.na(data.monthly$ahl)==FALSE & is.na(data.monthly$P_per_day)==FALSE,]
+
+#  for AMF -- 
+#  run full model then select
+model<-nlme::lme(asep_per_day ~ Treatment*(root_biomass + resin_NH4_perday + resin_NO3_perday + P_per_day + soil_NH4 + soil_NO3 + SOM.percent), 
+          correlation = corARMA(form = ~ DOY | Block/Plot, p=1,q=0),
+          random = ~1 | Block,
+          data=data.2[data.2$SI!="Fall 2022 to Snowmelt",],
+          control = lmeControl(msMaxIter = 5000, msMaxEval = 5000), method="ML")
+#  model selection
+#dredged<-dredge(model)
+model2<-stepAIC(model, direction="both")
+r.squaredGLMM(model2)
+anova(model2)
+standardise_parameters(model2) # Standardized coefficients
+
+# calculate slope difference for P vs hyphal growth
+modT <- lme(asep_per_day ~ P_per_day, random = ~ 1 | Block,
+  data = data.2[data.2$SI!="Fall 2022 to Snowmelt" & data.2$Treatment=="T",],
+  method = "REML", na.action = na.omit,
+  control = lmeControl(msMaxIter = 5000, msMaxEval = 5000)
+)
+modC <- lme(asep_per_day ~ P_per_day, random = ~ 1 | Block,
+  data = data.2[data.2$SI!="Fall 2022 to Snowmelt" & data.2$Treatment=="C",],
+  method = "REML", na.action = na.omit,
+  control = lmeControl(msMaxIter = 5000, msMaxEval = 5000)
+)
+
+fixef(modT)["P_per_day"]
+fixef(modC)["P_per_day"]
+(fixef(modT)["P_per_day"] - fixef(modC)["P_per_day"]) / fixef(modC)["P_per_day"] * 100
+
+
+#  for roots -- 
+model<-nlme::lme(roots_per_day ~ Treatment*(ndvi + ahl + resin_NH4_perday + resin_NO3_perday + P_per_day + soil_NH4 + soil_NO3),
+          correlation = corARMA(form = ~ DOY | Block/Plot, p=1,q=0),
+          random = ~1 | Block,
+          data=data.2[data.2$SI!="Fall 2022 to Snowmelt",], 
+          control = lmeControl(msMaxIter = 5000, msMaxEval = 5000), method="ML")
+#  model selection
+model2<-stepAIC(model, direction="both")
+r.squaredGLMM(model2)
+anova(model2)
+standardise_parameters(model2) # Standardized coefficients
+
+#  for ndvi -- 
+model<-nlme::lme(ndvi ~ Treatment*(asep_per_day + log_roots_per_day + resin_NH4_perday + resin_NO3_perday + soil_NH4 + soil_NO3 + P_per_day),  
+          correlation = corARMA(form = ~ DOY | Block/Plot, p=1,q=0),
+          random = ~1 | Block/Plot,
+          data=data.2[data.2$SI!="Fall 2022 to Snowmelt",],          
+          control = lmeControl(msMaxIter = 5000, msMaxEval = 5000), method="ML")
+#  model selection
+model2<-stepAIC(model, direction="both")
+r.squaredGLMM(model2)
+anova(model2)
+standardise_parameters(model2) # Standardized coefficients
+
+
+# calculate slope difference for root vs hyphal growth
+modT <- lme(ahl ~ log(root_biomass), random = ~ 1 | Block,
+  data = data.2[data.2$SI!="Fall 2022 to Snowmelt" & data.2$Treatment=="T",],
+  method = "REML", na.action = na.omit,
+  control = lmeControl(msMaxIter = 5000, msMaxEval = 5000)
+)
+modC <- lme(ahl ~ log(root_biomass), random = ~ 1 | Block,
+  data = data.2[data.2$SI!="Fall 2022 to Snowmelt" & data.2$Treatment=="C",],
+  method = "REML", na.action = na.omit,
+  control = lmeControl(msMaxIter = 5000, msMaxEval = 5000)
+)
+
+fixef(modT)["log(root_biomass)"]
+fixef(modC)["log(root_biomass)"]
+(fixef(modT)["log(root_biomass)"] - fixef(modC)["log(root_biomass)"]) / fixef(modC)["log(root_biomass)"] * 100
+
+```
+
+# 3. Figure 5 - show how treatment influences root/hyphal/P relationships
+```{r root_v_ahl, echo=FALSE}
+
+a <- ggplot(data.monthly[data.monthly$Core_type == "ingrowth",],
+            aes(y = asep_per_day, x = P_per_day, color = Treatment, group = Treatment)) +
+  geom_point(size = 3) +
+  geom_smooth(method = "lm", level = 0.68) +
+  scale_color_manual(values = c("#2E70DB", "#DCA338"),
+                     labels = c("Control", "Early Snowmelt")) +
+  xlab(expression("Available P ("*mu*"mol day"^-1*")")) +
+  ylab(expression("Hyphal growth ("*mu*"m g"^-1*" day"^-1*")")) +
+  theme_bw() + theme(text = element_text(size=15))  + 
+  labs(tag = "A") +
+  annotate("text", x = Inf, y = Inf,
+           label = "Hyphal Growth ~ Available P × Treatment\nF[1,12] = 21.445, p = 0.0001",
+           size = 4, vjust = 1.5, hjust = 1.1) +
+  theme(
+    legend.position = "none",
+    text = element_text(size = 15)
+  ) +
+  ggtitle("Hyphal growth vs. available P")
+
+b <- ggplot(data.monthly[data.monthly$Core_type == "ingrowth",],
+            aes(y = ahl, x = log(root_biomass), color = Treatment, group = Treatment)) +
+  geom_point(size = 3) +
+  geom_smooth(method = "lm", level = 0.68) +
+  scale_color_manual(values = c("#2E70DB", "#DCA338"),
+                     labels = c("Control", "Early Snowmelt")) +
+  xlab(expression("Root biomass (log g core"^-1*")")) +
+  ylab(expression("Hyphal length density ("*mu*"m g"^-1*" soil"^-1*")")) +
+  theme_bw() + theme(text = element_text(size=15))  + 
+  labs(tag = "B") +
+  annotate("text", x = Inf, y = Inf,
+         label = " Root biomass ~ Hyphal growth × Treatment\nF[1,11] = 13.335, p = 0.002",
+           size = 4, vjust = 1.5, hjust = 1.1) +
+  theme(
+    legend.position = c(.95, .87),
+    legend.justification = c("right", "top"),
+    legend.box.just = "right",
+    legend.margin = margin(7, 7, 7, 7),
+    text = element_text(size = 15)
+  ) +
+  ggtitle("Hyphal biomass vs root biomass")
+
+grid.arrange(a, b, ncol = 2)
+
+```
+
+# 4. calculate means and percentages
+```{r percent_change}
+percent_change <- function(agg_df) {
+  control <- agg_df[agg_df$Treatment == "C", 2]
+  treatment <- agg_df[agg_df$Treatment == "T", 2]
+  change <- (treatment - control) / control * 100
+  return(change)
+}
+
+df <- data.monthly[data.monthly$Core_type == "ingrowth" & data.monthly$SI=="Snowmelt to 06/15/23",]
+ag<-aggregate((resin_NO3_perday ~ Treatment), data = df, mean)
+percent_change(ag)    
+
+df <- data.monthly[data.monthly$Core_type == "ingrowth" & data.monthly$SI=="Fall 2022 to Snowmelt",]
+ag<-aggregate((soil_NO3 ~ Treatment), data = df, mean)
+percent_change(ag)    
+
+# compare slopes for interaction models
+#  for ndvi -- 
+model<-nlme::lme(asep_per_day ~ Treatment*(log_roots_per_day + resin_NH4_perday + resin_NO3_perday + soil_NH4 + soil_NO3  + P_per_day + SOM.percent + K_per_day), 
+          #correlation = corARMA(form = ~ DOY | Block/Plot, p=1,q=0),
+          random = ~1 | Block,
+          data=data.2[data.2$SI!="Fall 2022 to Snowmelt",],
+          control = lmeControl(msMaxIter = 5000, msMaxEval = 5000), method="ML")
+#  model selection
+
+```
+
+# 5. supplementary figures 
+## temp and moisture figures
+```{r supp_fig_tms}
+a<-ggplot(data.tms[data.tms$year==2023,], 
+       aes(x=DOY, y=volumetricsoilmoisture, color=Treatment)) +  
+  scale_x_continuous(n.breaks=25,limits=c(50,270)) + 
+  scale_color_manual(values = c("#2E70DB", "#DCA338"),
+                     labels = c("Control", "Early Snowmelt")) +
+  geom_point(aes(color = Treatment), shape=3, size = 0.5, alpha = 0.5) +
+  stat_summary(fun = mean, geom = "point", size=1, shape=19) + 
+  stat_summary(fun = mean, geom = "line") + 
+    theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  #stat_summary(fun.min = function(x) mean(x) - std(x), fun.max =  function(x) mean(x) + std(x), 
+  #             geom = "errorbar", size = 0.5, width = 0.3) + 
+  ggtitle("Soil Moisture") + 
+  xlab("Day of Year") + ylab("volumetric soil moisture (%)")+
+  theme_classic()+
+  geom_vline(xintercept=110, color="grey") +# tarps deployed
+  #geom_vline(xintercept=125, color="red") +# peak soil moisture (breakpoint)
+  geom_vline(xintercept=136, color="#DCA338") +# tarps removed / treatment snowfree
+  geom_vline(xintercept=148, color="#2E70DB") + 
+  theme(
+  legend.position = c(0.98, 0.98),  # top right inside plot
+  legend.justification = c("right", "top"),
+  legend.background = element_rect(fill = "white", color = "black"),
+  legend.title = element_blank(),
+  legend.text = element_text(size = 10)) +
+      theme(axis.text.x = element_text(angle = 45, hjust = 1)) 
+
+  
+#data.tms$mean_temp <- rowMeans(data.tms[, c("temperature1", "temperature2", "temperature3")], na.rm = TRUE)
+
+b<-ggplot(data.tms[data.tms$year==2023,], 
+       aes(x=DOY, y=temperature1, color=Treatment)) +  
+  scale_x_continuous(n.breaks=25,limits=c(50,270)) + 
+  scale_color_manual(values = c("#2E70DB", "#DCA338"),
+                     labels = c("Control", "Early Snowmelt")) +
+  geom_point(aes(color = Treatment), shape=3, size = 0.5, alpha = 0.5) +
+  stat_summary(fun = mean, geom = "point", size=1, shape=19) + 
+  stat_summary(fun = mean, geom = "line") + 
+  #stat_summary(fun.min = function(x) mean(x) - std(x), fun.max =  function(x) mean(x) + std(x), 
+  #             geom = "errorbar", size = 0.5, width = 0.3) + 
+  ggtitle("Soil Temperature, 6cm") + 
+  xlab("Day of Year") + ylab("Degrees Celcius")+
+  theme_classic()+ theme(legend.position = "none")+
+  geom_vline(xintercept=110, color="grey") +# tarps deployed
+  #geom_vline(xintercept=125, color="red") +# peak soil moisture (breakpoint)
+  geom_vline(xintercept=136, color="#DCA338") +# tarps removed / treatment snowfree
+  geom_vline(xintercept=148, color="#2E70DB") +
+      theme(axis.text.x = element_text(angle = 45, hjust = 1)) 
+
+c<-ggplot(data.tms[data.tms$year==2023,], 
+       aes(x=DOY, y=temperature2, color=Treatment)) +  
+  scale_x_continuous(n.breaks=25,limits=c(50,270)) + 
+  scale_color_manual(values = c("#2E70DB", "#DCA338"),
+                     labels = c("Control", "Early Snowmelt")) +
+  geom_point(aes(color = Treatment), shape=3, size = 0.5, alpha = 0.5) +
+  stat_summary(fun = mean, geom = "point", size=1, shape=19) + 
+  stat_summary(fun = mean, geom = "line") + 
+  #stat_summary(fun.min = function(x) mean(x) - std(x), fun.max =  function(x) mean(x) + std(x), 
+  #             geom = "errorbar", size = 0.5, width = 0.3) + 
+  ggtitle("Air Temperature, 2cm") + 
+  xlab("Day of Year") + ylab("Degrees Celcius")+
+  theme_classic()+ theme(legend.position = "none")+
+  geom_vline(xintercept=110, color="grey") +# tarps deployed
+  #geom_vline(xintercept=125, color="red") +# peak soil moisture (breakpoint)
+  geom_vline(xintercept=136, color="#DCA338") +# tarps removed / treatment snowfree
+  geom_vline(xintercept=148, color="#2E70DB") +
+      theme(axis.text.x = element_text(angle = 45, hjust = 1)) 
+
+d<-ggplot(data.tms[data.tms$year==2023,], 
+       aes(x=DOY, y=temperature3, color=Treatment)) +  
+  scale_x_continuous(n.breaks=25,limits=c(50,270)) + 
+  scale_color_manual(values = c("#2E70DB", "#DCA338"),
+                     labels = c("Control", "Early Snowmelt")) +
+  geom_point(aes(color = Treatment), shape=3, size = 0.5, alpha = 0.5) +
+  stat_summary(fun = mean, geom = "point", size=1, shape=19) + 
+  stat_summary(fun = mean, geom = "line") + 
+  #stat_summary(fun.min = function(x) mean(x) - std(x), fun.max =  function(x) mean(x) + std(x), 
+  #             geom = "errorbar", size = 0.5, width = 0.3) + 
+  ggtitle("Air Temperature, 15cm") + 
+  xlab("Day of Year") + ylab("Degrees Celcius")+
+  theme_classic()+ theme(legend.position = "none")+
+  geom_vline(xintercept=110, color="grey") +# tarps deployed
+  #geom_vline(xintercept=125, color="red") +# peak soil moisture (breakpoint)
+  geom_vline(xintercept=136, color="#DCA338") +# tarps removed / treatment snowfree
+  geom_vline(xintercept=148, color="#2E70DB") +
+      theme(axis.text.x = element_text(angle = 45, hjust = 1)) 
+
+#grid.arrange(a,b,c,d,nrow=4)
+
+```
+
+## total hyphal density and root biomass, including root exclusions
+```{r supp_fig_biomass}
+label_key <- c(
+  "Fall 2022 to Snowmelt" = "Under snow",
+  "Snowmelt to 06/15/23" = "Snowmelt",
+  "06/15/23 to 07/13/23" = "Late Spring",
+  "07/13/23 to 08/16/23" = "Dry-down",
+  "08/16/23 to 09/10/23" = "Monsoon"
+)
+
+
+a<-ggplot(data.monthly[data.monthly$Core_type=="ingrowth",], aes(x=SI, y=ahl/1000, fill=Treatment, group=Treatment)) +
+  stat_summary(fun = mean,geom = "bar", colour = "black", width = .75,
+             position = position_dodge(width = 0.9),size = .4) +
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x),
+               geom = "errorbar", position = position_dodge(width = 0.9),size = 0.5, width = 0.3) +
+  ylab("Total AMF growth (m per g soil)") +
+  xlab("Time Period") + scale_x_discrete(labels = label_key) + 
+  scale_fill_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_bw()+ theme(legend.position = "none", panel.grid = element_blank()) + 
+  geom_jitter(
+    data = data.monthly[data.monthly$Core_type == "ingrowth",],
+    aes(x = SI, y = ahl/1000, fill = Treatment),
+    position = position_jitterdodge(jitter.width = 0.2, dodge.width = 0.9),
+    shape = 21, colour = "black", size = 2, alpha = 0.7) + 
+  ggtitle("Hyphal Ingrowth Core")
+
+b<-ggplot(data.monthly[data.monthly$Core_type=="ingrowth_rootExclusion",], aes(x=SI, y=ahl/1000, fill=Treatment, group=Treatment)) +
+  stat_summary(fun = mean,geom = "bar", colour = "black", width = .75,
+             position = position_dodge(width = 0.9),size = .4) +
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x),
+               geom = "errorbar", position = position_dodge(width = 0.9),size = 0.5, width = 0.3) +
+  ylab("Total AMF growth (m per g soil)") +
+  xlab("Time Period") + scale_x_discrete(labels = label_key) + 
+  scale_fill_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_bw()+ theme(legend.position = "none", panel.grid = element_blank()) + 
+  geom_jitter(
+    data = data.monthly[data.monthly$Core_type == "ingrowth_rootExclusion",],
+    aes(x = SI, y = ahl/1000, fill = Treatment),
+    position = position_jitterdodge(jitter.width = 0.2, dodge.width = 0.9),
+    shape = 21, colour = "black", size = 2, alpha = 0.7) + 
+  ggtitle("Hyphal Ingrowth Core, Root Exclusion")
+
+c<-ggplot(data.monthly[data.monthly$Core_type=="ingrowth",], aes(x=SI, y=root_biomass, fill=Treatment, group=Treatment)) +
+  stat_summary(fun = mean,geom = "bar", colour = "black", width = .75,
+             position = position_dodge(width = 0.9),size = .4) +
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x),
+               geom = "errorbar", position = position_dodge(width = 0.9),size = 0.5, width = 0.3) +
+  ylab("Total Root Biomass (g)") +
+  xlab("Time Period") + scale_x_discrete(labels = label_key) + 
+  scale_fill_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +
+  theme_bw()+ theme(legend.position = "none", panel.grid = element_blank()) + 
+  geom_jitter(
+    data = data.monthly[data.monthly$Core_type == "ingrowth",],
+    aes(x = SI, y = root_biomass, fill = Treatment),
+    position = position_jitterdodge(jitter.width = 0.2, dodge.width = 0.9),
+    shape = 21, colour = "black", size = 2, alpha = 0.7) + 
+  ggtitle("Root Biomass")
+
+grid.arrange(a,b,c,nrow=2)
+
+```
+
+## total nitrate pools and pH
+```{r supp_fig_chem}
+# supplemental figures
+nh4.t<-ggplot(data.monthly[data.monthly$Core_type=="ingrowth",], aes(x=DSS, y=soil_NH4, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0.9),size = 0.5, width = 0.3) + 
+  scale_color_manual(values=c("#2E70DB","#DCA338")) +
+  ylab("Total NH4 (nmol per g soil)") + xlab("Days Since Snowmelt") +
+  scale_fill_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +  
+  theme_bw()+ theme(legend.position = "none") + xlab("Days Since Snowmelt") + 
+  labs(tag = "A")  + ggtitle("Total NH4+")
+
+no3.t<-ggplot(data.monthly[data.monthly$Core_type=="ingrowth",], aes(x=DSS, y=soil_NO3, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0.9),size = 0.5, width = 0.3) + 
+  scale_color_manual(values=c("#2E70DB","#DCA338")) +
+  ylab("Total NO3- (nmol per g soil)") + 
+  scale_fill_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +  
+  theme_bw()+ theme(legend.position = "none") + xlab("Days Since Snowmelt") +
+  labs(tag = "B")  + ggtitle("Total NO3-")
+
+ph<-ggplot(data.monthly[data.monthly$Core_type=="ingrowth",], aes(x=DSS, y=pH, color=Treatment, group=Treatment)) + 
+  stat_summary(fun = mean, geom = "point", size=3) + 
+  stat_summary(fun = mean, geom = "line") + 
+  stat_summary(fun.min = function(x) mean(x) - std(x), fun.max = function(x) mean(x) + std(x), 
+               geom = "errorbar", position = position_dodge(width = 0.9),size = 0.5, width = 0.3) + 
+  scale_color_manual(values=c("#2E70DB","#DCA338")) +
+  ylab("Total NO3- (nmol per g soil)") + xlab("Days Since Snowmelt") +
+  scale_fill_manual(values=c("#2E70DB","#DCA338"), labels=c("Control", "Early Snowmelt")) +  
+  theme_bw()+ theme(legend.position = "none") +
+  labs(tag = "C")  + ggtitle("pH")
+
+grid.arrange(nh4.t,no3.t,ph,nrow=1)
+
+```
